@@ -223,7 +223,7 @@ pub(crate) fn looks_like(dir: &Path) -> bool {
     files_with_extension(dir, "csv")
         .take(10)
         .any(|p| columns_of(&p, true).is_ok())
-        || !split_folder_tables(dir).is_empty()
+        || split_folder_tables(dir).map_or(true, |t| !t.is_empty())
 }
 
 /// The name of a file or folder as one of the splits, or an empty one.
@@ -235,8 +235,8 @@ fn split_name(name: &str) -> &'static str {
 /// The CSV file with classes in each split folder of `dir` (`train/`,
 /// `valid/`, ...), in the order of the splits. Roboflow exports a
 /// `_classes.csv` in the folder of every split. A folder with more than one
-/// such file is left out, since the right one cannot be told.
-fn split_folder_tables(dir: &Path) -> Vec<PathBuf> {
+/// such file is an error that names them, as in a single folder.
+fn split_folder_tables(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut folders: Vec<(usize, PathBuf)> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -252,19 +252,18 @@ fn split_folder_tables(dir: &Path) -> Vec<PathBuf> {
         })
         .collect();
     folders.sort();
-    folders
-        .into_iter()
-        .filter_map(|(_, folder)| {
-            let mut files: Vec<PathBuf> = files_with_extension(&folder, "csv")
-                .filter(|f| columns_of(f, true).is_ok())
-                .collect();
-            files.sort();
-            match files.as_slice() {
-                [file] => Some(file.clone()),
-                _ => None,
-            }
-        })
-        .collect()
+    let mut tables = Vec::new();
+    for (_, folder) in folders {
+        let mut files: Vec<PathBuf> = files_with_extension(&folder, "csv")
+            .take(10)
+            .filter(|f| columns_of(f, true).is_ok())
+            .collect();
+        files.sort();
+        if !files.is_empty() {
+            tables.push(super::only_file(&folder, files, "CSV")?);
+        }
+    }
+    Ok(tables)
 }
 
 fn stem(path: &Path) -> String {
@@ -297,7 +296,7 @@ fn tables_in(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect();
     if labelled.is_empty() {
         // No file with classes here: one in each split folder, then.
-        let in_splits = split_folder_tables(dir);
+        let in_splits = split_folder_tables(dir)?;
         if !in_splits.is_empty() {
             return Ok(in_splits);
         }

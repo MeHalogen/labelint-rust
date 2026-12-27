@@ -4872,6 +4872,25 @@ fn csv_classes_in_the_folder_of_every_split() {
 }
 
 #[test]
+fn csv_two_class_files_in_a_split_folder_are_an_error() {
+    let dir = TempDir::new("csv-splits-two");
+    dir.png("train/a.png", 32, 32, 1);
+    dir.png("valid/c.png", 32, 32, 1);
+    dir.write("train/_classes.csv", "filename, cat, dog\na.png, 1, 0\n");
+    dir.write("valid/_classes.csv", "filename, cat, dog\nc.png, 1, 0\n");
+    dir.write("valid/more.csv", "filename, cat, dog\nc.png, 0, 1\n");
+
+    // The split is not left out: the error names the files.
+    let (code, stdout, stderr) = labelint(&["lint", s(dir.path())]);
+    assert_ne!(code, 0, "{stdout}{stderr}");
+    assert!(
+        stderr.contains("holds 2 CSV files") && stderr.contains("_classes.csv"),
+        "{stdout}{stderr}"
+    );
+    assert!(!stdout.contains("No problems found"), "{stdout}");
+}
+
+#[test]
 fn lint_csv_classification_dataset() {
     let dir = TempDir::new("csv-cls");
     for (n, name) in ["0001", "0002", "extra"].into_iter().enumerate() {
