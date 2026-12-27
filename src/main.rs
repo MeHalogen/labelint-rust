@@ -63,7 +63,7 @@ enum Command {
     Lint(Box<LintArgs>),
     /// Print dataset statistics
     Stats(StatsArgs),
-    /// Convert a dataset to YOLO, COCO or Pascal VOC
+    /// Convert a dataset to YOLO, COCO, Pascal VOC or MOT
     Convert(ConvertArgs),
     /// Write a stratified train/val/test split as Ultralytics image lists
     Split(SplitArgs),
@@ -368,6 +368,7 @@ enum TargetArg {
     Yolo,
     Coco,
     Voc,
+    Mot,
 }
 
 #[derive(Args)]
@@ -1196,12 +1197,12 @@ fn convert(args: ConvertArgs) -> Result<ExitCode> {
     let mut ds = args.dataset.load_with(true)?;
     if ds.format.is_classification() {
         bail!(
-            "convert writes detection datasets (YOLO, COCO, Pascal VOC), and this is a classification dataset"
+            "convert writes detection datasets (YOLO, COCO, Pascal VOC, MOT), and this is a classification dataset"
         );
     }
     if ds.format == Format::Masks {
         bail!(
-            "convert writes detection datasets (YOLO, COCO, Pascal VOC), and this one has masks, whose touching objects cannot be told apart"
+            "convert writes detection datasets (YOLO, COCO, Pascal VOC, MOT), and this one has masks, whose touching objects cannot be told apart"
         );
     }
     labelint::lint::probe_sizes(&mut ds, std::io::stderr().is_terminal());
@@ -1210,6 +1211,7 @@ fn convert(args: ConvertArgs) -> Result<ExitCode> {
             TargetArg::Yolo => Target::Yolo,
             TargetArg::Coco => Target::Coco,
             TargetArg::Voc => Target::Voc,
+            TargetArg::Mot => Target::Mot,
         },
         out_dir: args.out.clone(),
         copy_images: args.copy_images,
@@ -1230,6 +1232,9 @@ fn convert(args: ConvertArgs) -> Result<ExitCode> {
             Target::Voc => {
                 "polygons and oriented boxes were written as their bounding boxes, because Pascal VOC holds upright boxes only"
             }
+            Target::Mot => {
+                "polygons and oriented boxes were written as their bounding boxes, because MOT holds upright boxes only"
+            }
             _ => {
                 "polygons were written as boxes, because a YOLO pose line holds a box and keypoints only"
             }
@@ -1237,9 +1242,13 @@ fn convert(args: ConvertArgs) -> Result<ExitCode> {
         writeln!(out, "  warning: {} {why}", group_digits(r.polygons_reduced))?;
     }
     if r.keypoints_dropped > 0 {
+        let target_name = match opts.target {
+            Target::Mot => "MOT",
+            _ => "Pascal VOC",
+        };
         writeln!(
             out,
-            "  warning: the keypoints of {} objects were left out, because Pascal VOC has no place for them",
+            "  warning: the keypoints of {} objects were left out, because {target_name} has no place for them",
             group_digits(r.keypoints_dropped)
         )?;
     }
@@ -1301,10 +1310,27 @@ fn convert(args: ConvertArgs) -> Result<ExitCode> {
         )?;
     }
     if r.skipped_images > 0 {
+        let why = match opts.target {
+            Target::Mot => "that are no frame of a video",
+            _ => "whose size is unknown (missing or unreadable file)",
+        };
         writeln!(
             out,
-            "  skipped: {} images whose size is unknown (missing or unreadable file)",
+            "  skipped: {} images {why}",
             group_digits(r.skipped_images)
+        )?;
+    }
+    if r.frame_rates_unknown > 0 {
+        writeln!(
+            out,
+            "  frame rate not in the dataset, written as 30 in seqinfo.ini: {} videos",
+            group_digits(r.frame_rates_unknown)
+        )?;
+    }
+    if opts.target == Target::Mot && ds.format == Format::Mot {
+        writeln!(
+            out,
+            "  the visibility of the objects was not kept, and is written as 1"
         )?;
     }
     if !args.copy_images {
