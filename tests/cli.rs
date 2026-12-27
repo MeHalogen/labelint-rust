@@ -4824,6 +4824,54 @@ fn embed_says_what_it_needs() {
 }
 
 #[test]
+fn csv_classes_in_the_folder_of_every_split() {
+    // Roboflow exports a `_classes.csv` in the folder of every split.
+    let dir = TempDir::new("csv-splits");
+    dir.png("train/a.png", 32, 32, 1);
+    dir.png("train/b.png", 32, 32, 2);
+    // The same picture as `train/a.png`, and a different one.
+    dir.png("valid/c.png", 32, 32, 1);
+    dir.png("test/d.png", 32, 32, 3);
+    dir.write(
+        "train/_classes.csv",
+        "filename, cat, dog\na.png, 1, 0\nb.png, 0, 1\n",
+    );
+    // The columns are in another order here, and `test` has a class of its own.
+    dir.write("valid/_classes.csv", "filename, dog, cat\nc.png, 0, 1\n");
+    dir.write("test/_classes.csv", "filename, bird, cat\nd.png, 1, 0\n");
+
+    let (code, report) = json_lint(&[s(dir.path()), "--deep"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(report["summary"]["format"], "csv");
+    assert_eq!(report["summary"]["images"], 4);
+    // The ids come from the first file: `bird` is added at the end, and the
+    // other files do not shift `cat` and `dog`.
+    assert_eq!(report["summary"]["classes"], 3);
+    assert!(
+        rules_of(&report).contains(&"split-leakage".to_string()),
+        "{report:#}"
+    );
+    let message = find(&report, "split-leakage")["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("image in split `valid` is a copy of `")
+            && message.contains("a.png` in split `train`"),
+        "{message}"
+    );
+    // `valid` lists its columns as `dog, cat`, and still has only `cat`.
+    let missing: Vec<&str> = report["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["rule"] == "class-missing-in-split")
+        .map(|i| i["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        missing.contains(&"split `valid` has no images of classes 1 (`dog`), 2 (`bird`)"),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn lint_csv_classification_dataset() {
     let dir = TempDir::new("csv-cls");
     for (n, name) in ["0001", "0002", "extra"].into_iter().enumerate() {
